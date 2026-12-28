@@ -348,6 +348,7 @@
       if (!pendT) pendT = setTimeout(function () { pendT = 0; var p = pend; pend = {}; if (joined) toHub({ t: 'pres', patch: p }); }, 30);
       return Promise.resolve();
     };
+    this.dropped = false; // true once the host is gone
     this.leave = function () {
       closed = true;
       try { if (hub) hub.close(); if (conn) conn.close(); if (peer) peer.destroy(); } catch (e) {}
@@ -358,7 +359,7 @@
       if (m.t === 'welcome') { myId = m.id; peers = m.peers.map(function (q) { return { peer: q.peer, presence: Object.assign({}, q.presence) }; }); joined = true; emitPeers(); }
       else if (m.t === 'joined') { peers.push({ peer: m.peer, presence: Object.assign({}, m.presence) }); emitPeers(); }
       else if (m.t === 'left') { peers = peers.filter(function (p) { return p.peer !== m.peer; }); emitPeers(); }
-      else if (m.t === 'closed') { peers = peers.filter(function (p) { return p.peer === myId; }); emitPeers(); }
+      else if (m.t === 'closed') { self.dropped = !closed; peers = peers.filter(function (p) { return p.peer === myId; }); emitPeers(); }
       else if (m.t === 'pres') {
         var p = peers.find(function (q) { return q.peer === m.peer; });
         if (p) { var changed = false; p.presence = p.presence || {}; for (var k in m.patch) { if (p.presence[k] !== m.patch[k]) changed = true; p.presence[k] = m.patch[k]; } if (changed) emitPeers(); }
@@ -368,10 +369,10 @@
     }
     this._open = function () {
       return new Promise(function (resolve, reject) {
-        var done = false, hostId = 'canopytrials-v1-' + name;
+        var done = false, stage = 'server', hostId = 'canopytrials-v1-' + name;
         function ok() { if (!done) { done = true; resolve(self); } }
         function fail(msg) { if (!done) { done = true; try { if (peer) peer.destroy(); } catch (e) {} reject(new Error(msg)); } }
-        var timer = setTimeout(function () { fail('timeout'); }, 12000);
+        var timer = setTimeout(function () { fail(stage + '-timeout'); }, 12000);
         function asHost() {
           hub = new Hub();
           localId = hub.add(function (m) { setTimeout(function () { onMsg(m); }, 0); });
@@ -389,7 +390,7 @@
           });
         }
         function asClient() {
-          peer = new Peer(undefined, opts);
+          stage = 'peer'; peer = new Peer(undefined, opts);
           peer.on('error', function (e) { if (!joined) fail(e && e.type ? e.type : 'error'); });
           peer.on('open', function () {
             conn = peer.connect(hostId, { reliable: true, serialization: 'json' });
@@ -399,7 +400,7 @@
               onMsg(d);
               if (d && d.t === 'welcome') { clearTimeout(timer); ok(); }
             });
-            conn.on('close', function () { if (!closed) { peers = peers.filter(function (p) { return p.peer === myId; }); emitPeers(); } });
+            conn.on('close', function () { if (!closed) { self.dropped = joined; peers = peers.filter(function (p) { return p.peer === myId; }); emitPeers(); } });
           });
         }
         peer = new Peer(hostId, opts);
@@ -3110,8 +3111,10 @@ window.__ctStart = function () {
   }
 
   // ---------- input ----------
+  // Letters typed into a box are text, not controls.
+  const typing = e => !!e.target && /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName) && !/^(checkbox|range|color|button)$/.test(e.target.type);
   window.addEventListener('keydown', e => {
-    if (capturing) return;
+    if (capturing || typing(e)) return;
     const c = normCode(e.code);
     if ((state === 'play' || state === 'countdown' || state === 'hub') && (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].indexOf(e.code) >= 0 || Object.keys(BIND).some(k => BIND[k] === c))) e.preventDefault();
     if (!e.repeat) { pressed[e.code] = true; pressed[c] = true; }
@@ -3310,21 +3313,49 @@ window.__ctStart = function () {
     offs.forEach(u => { try { u(); } catch (e) {} }); offs = [];
     if (rm) { try { rm.leave().catch(function () {}); } catch (e) {} }
     rm = null; online = false; myPeer = null; drandFn = Math.random;
-    voiceOff(); joinBtn.hidden = false; leaveBtn.hidden = true; goOnlineBtn.hidden = true; roomStatus.textContent = '';
+    joining = 0; joinGen++; voiceOff(); joinPaint(); goOnlineBtn.hidden = true; roomStatus.textContent = '';
   }
+  let joining = 0, joinGen = 0;
+  const WHY = {
+    full: 'That room is full (8 frogs). Try another code.',
+    server: 'Could not reach the matchmaking server. Check your internet. School and work networks often block it, so try home Wi-Fi or a phone hotspot.',
+    peer: 'Found the room, but could not connect to the player who opened it. One of your networks may block direct connections. Try home Wi-Fi or a phone hotspot, or let someone else open the room first.',
+    browser: 'This browser cannot play online. Try Chrome, Edge or the Meta Quest browser.'
+  };
+  const wait = ms => new Promise(ok => setTimeout(ok, ms));
+  function joinPaint() { joinBtn.disabled = !!joining; joinBtn.textContent = joining ? 'Joining...' : 'Join room'; roomCodeEl.disabled = !!joining; joinBtn.hidden = !!rm; leaveBtn.hidden = !rm && !joining; leaveBtn.textContent = joining ? 'Cancel' : 'Leave room'; }
   async function joinRoom() {
+    if (joining || rm) return;
     let code = (roomCodeEl.value || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12);
     if (!code) { code = Math.random().toString(36).slice(2, 6); }
     roomCodeEl.value = code; roomName = code;
-    roomStatus.textContent = 'Connecting...';
-    let room = null;
-    room = window.CT_ROOM || null;
-    if (!room) { roomStatus.textContent = 'Could not connect. Check your internet and try again.'; return; }
-    try { rm = await room.join('ct-' + code); } catch (e) { rm = null; roomStatus.textContent = 'Could not open the room. It may be full, or your network blocks direct connections. Try again.'; return; }
+    if (!window.CT_ROOM) { roomStatus.textContent = WHY.server; return; }
+    const gen = joining = ++joinGen; let got = null, why = 'server', full = false; joinPaint();
+    // A room can stay reserved for a moment after its host leaves, so a failed try is repeated before giving up.
+    for (let n = 0; n < 5 && !got; n++) {
+      roomStatus.textContent = n ? 'Still trying to join room ' + code + '...' : 'Joining room ' + code + '...';
+      if (n) await wait(1500 + Math.random() * 1500); if (gen !== joinGen) return;
+      try { got = await window.CT_ROOM.join('ct-' + code); } catch (e) {
+        const m = String(e && e.message); if (/full/.test(m)) { why = 'full'; full = true; } else if (/browser|webrtc/.test(m)) why = 'browser'; else why = /^peer/.test(m) ? 'peer' : 'server';
+        if (full || why === 'browser' || (n && /timeout/.test(m))) break;
+      }
+      if (gen !== joinGen) { if (got) got.leave().catch(function () {}); return; }
+    }
+    if (gen !== joinGen) return;
+    joining = 0;
+    if (!got) { roomStatus.textContent = WHY[why]; joinPaint(); return; }
+    rm = got; joinPaint();
     offs.push(rm.onPeers(refreshLobby), rm.on('team', onTeam), rm.on('start', onStart), rm.on('throw', onThrow), rm.on('hit', onHit), rm.on('pick', onPick), rm.on('item', onItem));
-    joinBtn.hidden = true; leaveBtn.hidden = false;
     rm.presence({ c: SET.color, nm: SET.name }).catch(function () {});
     refreshLobby();
+  }
+  // The host left: once any match is over, meet again under the same code. Whoever arrives first is the new host.
+  async function roomTick() {
+    if (!rm || !rm.dropped || joining || state === 'play' || state === 'countdown') return;
+    const talk = VC.on || VC.busy, mute = VC.muted; leaveRoom();
+    const gen = joining = ++joinGen; joinPaint(); roomStatus.textContent = 'The host left. Joining room ' + roomName + ' again...';
+    await wait(300 + Math.random() * 1700); if (gen !== joinGen) return;
+    joining = 0; roomCodeEl.value = roomName; await joinRoom(); if (rm && talk) voiceOn(mute);
   }
   const nameOpt = document.getElementById('nameOpt');
   nameOpt.value = SET.name;
@@ -3512,6 +3543,7 @@ window.__ctStart = function () {
     onlineBtn.setAttribute('aria-expanded', String(!onlineBox.hidden));
   });
   joinBtn.addEventListener('click', joinRoom);
+  roomCodeEl.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); joinRoom(); } });
   leaveBtn.addEventListener('click', leaveRoom);
   goOnlineBtn.addEventListener('click', () => {
     if (!rm) return;
@@ -3889,13 +3921,23 @@ window.__ctStart = function () {
       b('Resume', 40, 210, 460, 84, () => { vr.menu = false; }, false, 'go');
       b('Leave match', 524, 210, 460, 84, () => { vr.menu = false; enterHub(); });
       if (frogs[0] && frogs[0].team >= 0 && frogs[0].alive) b('Leave my team', 40, 312, 460, 70, () => { leaveTeam(); vr.menu = false; });
+    } else if (vr.pad && !rm) {
+      const c = roomCodeEl.value; b(c ? c.toUpperCase().split('').join(' ') : 'Type a code', 40, 196, 944, 74, () => {});
+      if (!joining) 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'.split('').forEach((k, i) => b(k, 40 + (i % 12) * 79, 290 + Math.floor(i / 12) * 84, 73, 76, () => { if (roomCodeEl.value.length < 12) roomCodeEl.value += k.toLowerCase(); }));
+      b(joining ? 'Joining...' : 'Join room', 524, 560, 460, 84, () => { if (roomCodeEl.value) joinRoom(); }, false, 'go');
+      if (!joining) { b('Delete', 40, 560, 226, 84, () => { roomCodeEl.value = roomCodeEl.value.slice(0, -1); }); b('Clear', 278, 560, 226, 84, () => { roomCodeEl.value = ''; }); }
+      b(joining ? 'Cancel' : 'Back', 40, 666, 464, 70, () => { if (joining) { leaveRoom(); } else vr.pad = false; });
+      return L;
     } else {
+      vr.pad = false;
       mapBtns.forEach((m, i) => b(m.querySelector('b').textContent, 40 + (i % 4) * 238, 210 + Math.floor(i / 4) * 84, 226, 72, () => m.click(), m.getAttribute('aria-checked') === 'true'));
       if (!startBtn.disabled) b(startBtn.textContent, 40, 392, 460, 84, () => startBtn.click(), false, 'go');
       b(state === 'hub' && MAP.key === 'hub' ? 'Close menu' : 'Go to the hub', 524, 392, 460, 84, vrBackToHub);
-      if (rm && !goOnlineBtn.hidden && !goOnlineBtn.disabled) b(goOnlineBtn.textContent, 40, 488, 460, 56, () => goOnlineBtn.click(), false, 'go');
+      if (!rm) b('Play online: join a room', 40, 488, 944, 72, () => { vr.pad = true; roomStatus.textContent = ''; });
+      else b('Leave room', 680, 488, 304, 72, leaveRoom);
+      if (rm && !goOnlineBtn.hidden && !goOnlineBtn.disabled) b(goOnlineBtn.textContent, 40, 488, 304, 72, () => goOnlineBtn.click(), false, 'go');
     }
-    if (rm) b(voiceWord(), 524, vr.menu ? 400 : 488, 460, vr.menu ? 70 : 56, micToggle, VC.on && !VC.muted);
+    if (rm) b(VC.on || VC.busy ? voiceWord() : 'Turn on voice', vr.menu ? 524 : 360, vr.menu ? 400 : 488, vr.menu ? 460 : 304, vr.menu ? 70 : 72, micToggle, VC.on && !VC.muted);
     if (rm && vr.menu && VC.on) b('Turn off voice chat', 40, 400, 460, 70, () => voiceOff());
     b('Turning: ' + (VRS.turn ? VRS.turn + '°' : 'smooth'), 40, 580, 226, 70, () => { VRS.turn = VRS.turn === 30 ? 45 : (VRS.turn === 45 ? 0 : 30); saveVr(); });
     b('Comfort edges: ' + (VRS.vig ? 'on' : 'off'), 278, 580, 226, 70, () => { VRS.vig = !VRS.vig; saveVr(); });
@@ -3919,7 +3961,7 @@ window.__ctStart = function () {
   }
   function vrDrawMenu() {
     const v = vr; v.buttons = vrMenuItems();
-    const title = v.menu ? (online ? 'Menu' : 'Paused') : ovTitle.textContent, text = v.menu ? (online ? 'The online match is still running.' : 'Take your time.') : ovText.textContent;
+    const title = v.menu ? (online ? 'Menu' : 'Paused') : vr.pad ? 'Play online' : ovTitle.textContent, text = v.menu ? (online ? 'The online match is still running.' : 'Take your time.') : vr.pad ? roomStatus.textContent || 'Everyone types the same code. The first one in opens the room.' : rm ? roomStatus.textContent + (VC.note ? ' ' + VC.note : '') : ovText.textContent;
     const sig = title + text + v.hover + v.buttons.map(b => b.t + b.on).join(); if (sig === v.sig) return; v.sig = sig;
     const g = v.mc.getContext('2d'); g.clearRect(0, 0, 1024, 800);
     const box = (x, y, w, h, r2, f) => { g.fillStyle = f; g.beginPath(); g.moveTo(x + r2, y); g.arcTo(x + w, y, x + w, y + h, r2); g.arcTo(x + w, y + h, x, y + h, r2); g.arcTo(x, y + h, x, y, r2); g.arcTo(x, y, x + w, y, r2); g.fill(); };
@@ -3931,7 +3973,7 @@ window.__ctStart = function () {
     v.buttons.forEach((b, i) => {
       const hot = i === v.hover, go = b.kind === 'go';
       box(b.x, b.y, b.w, b.h, 16, go ? (hot ? '#b9f07a' : '#9be04f') : (hot ? '#3d6349' : (b.on ? '#f2c14e' : '#25402f')));
-      g.fillStyle = go || (b.on && !hot) ? '#12230c' : '#eaf3e2'; g.font = '600 ' + (go ? 34 : 26) + 'px Fredoka, sans-serif'; g.fillText(b.t, b.x + b.w / 2, b.y + b.h / 2 + 2, b.w - 16);
+      g.fillStyle = go || (b.on && !hot) ? '#12230c' : '#eaf3e2'; g.font = '600 ' + (go || b.t.length === 1 ? 34 : 26) + 'px Fredoka, sans-serif'; g.fillText(b.t, b.x + b.w / 2, b.y + b.h / 2 + 2, b.w - 16);
     });
     v.menuTex.needsUpdate = true;
   }
@@ -4003,12 +4045,12 @@ window.__ctStart = function () {
   function voiceIds() { const m = new Map(); if (rm) rm.peers().forEach(p => { const v = p.presence && p.presence.vc; if (!p.isMe && typeof v === 'string' && VID.test(v)) m.set(v, p.peer); }); return m; }
   function meter(node) { const an = actx.createAnalyser(); an.fftSize = 512; node.connect(an); return { an, buf: new Uint8Array(512) }; }
   function loud(m) { m.an.getByteTimeDomainData(m.buf); let s = 0; for (let i = 0; i < 512; i += 2) { const v = (m.buf[i] - 128) / 128; s += v * v; } return Math.sqrt(s / 256); }
-  async function voiceOn() {
+  async function voiceOn(startMuted) {
     if (!rm || VC.on || VC.busy) return;
     const room = rm; VC.busy = true; VC.note = 'Your browser may ask to use the microphone. Choose Allow to talk.'; voicePaint(); ensureAudio();
     let st = null; try { st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch (e) {}
     if (rm !== room || !actx) { if (st) st.getTracks().forEach(q => q.stop()); VC.busy = false; VC.note = ''; voicePaint(); return; }
-    VC.live = !!st; VC.muted = false; VC.stream = st || actx.createMediaStreamDestination().stream; VC.mic = st ? meter(actx.createMediaStreamSource(st)) : null;
+    VC.live = !!st; VC.muted = !!st && !!startMuted; VC.stream = st || actx.createMediaStreamDestination().stream; VC.stream.getAudioTracks().forEach(q => { q.enabled = !VC.muted; }); VC.mic = st ? meter(actx.createMediaStreamSource(st)) : null;
     const A = 'abcdefghijklmnopqrstuvwxyz0123456789'; VC.id = 'ctv' + Array.from(crypto.getRandomValues(new Uint8Array(20)), b => A[b % 36]).join('');
     let peer; try { peer = new Peer(VC.id, window.CT_PEER_OPTS || {}); } catch (e) { voiceOff('Voice chat could not start.'); return; }
     VC.peer = peer;
@@ -4128,7 +4170,7 @@ window.__ctStart = function () {
     const raw = (ts - last) / 1000 || 0, dt = clamp(raw, 0, 0.05);
     last = ts;
     if (vrOn) vrPace(raw); else if (R3) pagePace(raw);
-    voiceTick(raw < 1 ? raw : 1);
+    voiceTick(raw < 1 ? raw : 1); roomTick();
     if (vrOn) vrInput(dt);
     // solo matches wait while the VR menu is open or the headset shows its own menu
     if (!vrOn || online || !(vr.menu || vrSession.visibilityState !== 'visible')) update(dt); else pressed = {};

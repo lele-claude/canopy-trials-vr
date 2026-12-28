@@ -27,3 +27,8 @@ Mute yourself with **B** on a keyboard or by clicking the left stick in VR, and 
 
 **Settings > Graphics** has High, Medium and Low. The game steps down by itself if it runs slowly. In VR, turn shadows on or
 off from the headset menu.
+
+## Joining a room
+
+On a PC, open the menu, press **Play online with friends**, type a code and press Enter. In VR, open the menu and choose
+**Play online: join a room**. Everyone types the same code, and the first one in opens the room.
