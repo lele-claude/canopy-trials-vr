@@ -32,3 +32,9 @@ off from the headset menu.
 
 On a PC, open the menu, press **Play online with friends**, type a code and press Enter. In VR, open the menu and choose
 **Play online: join a room**. Everyone types the same code, and the first one in opens the room.
+
+## Accounts
+
+Accounts are saved in the browser, not on a server. To use yours somewhere else, press **Other devices** next to your name,
+then open the game on the new device, choose **From another device**, and type your username, password and the code. It makes
+a copy, and each device saves its own progress after that. In VR, **Account** on the menu switches between accounts on that device.

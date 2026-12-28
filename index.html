@@ -3466,6 +3466,7 @@ window.__ctStart = function () {
   sensOpt.value = String(SET.sens);
   sensOpt.addEventListener('input', () => { SET.sens = clamp(parseFloat(sensOpt.value) || 1, 0.4, 2.5); saveSet(); });
   // ---------- admin panel (offline only, code required) ----------
+  let adminVr = null; // the same tools, for the VR menu
   (function adminInit() {
     const ADMIN_CODE = '608';
     const btn = document.getElementById('adminBtn');
@@ -3477,11 +3478,18 @@ window.__ctStart = function () {
     const show = el => { menuCard.hidden = true; settingsCard.hidden = true; lock.hidden = true; card.hidden = true; el.hidden = false; };
     const note = t => { msg.textContent = t; };
     const offline = () => { if (online) { note('Admin tools are off in online rooms.'); return false; } return true; };
-    const inMatch = () => { if (!offline()) return false; if (state !== 'play' && state !== 'countdown') { note('Start a match first, then open the menu with M.'); return false; } return true; };
+    const inMatch = () => { if (!offline()) return false; if (state !== 'play' && state !== 'countdown') { note(vrOn ? 'Start a match first, then open the menu with ' + kl(BIND.menu) + '.' : 'Start a match first, then open the menu with M.'); return false; } return true; };
     function enter() {
       if (code.value.trim() === ADMIN_CODE) { unlocked = true; code.value = ''; lockMsg.textContent = ''; show(card); note(''); }
       else { lockMsg.textContent = 'Wrong code.'; code.value = ''; }
     }
+    adminVr = {
+      get open() { return unlocked; }, get said() { return msg.textContent; }, note, give: giveW, heal: healMe, disaster: startDis,
+      level: d => { if (offline()) setLevel(myLevel() + d); }, max: () => { if (offline()) setLevel(LV.length); },
+      xp: n => { if (offline()) { PROG.xp = Math.min(1e6, PROG.xp + n); saveProg(); paintHats(); note('Added ' + n + ' XP. You are level ' + myLevel() + '.'); } },
+      god: () => document.getElementById('adminGod').click(), reset: document.getElementById('adminReset'),
+      unlock: v => { if (v === ADMIN_CODE) unlocked = true; return unlocked; }
+    };
     btn.addEventListener('click', () => { if (unlocked) { show(card); note(''); } else { show(lock); lockMsg.textContent = ''; setTimeout(() => { try { code.focus(); } catch (e) {} }, 30); } });
     document.getElementById('adminEnter').addEventListener('click', enter);
     code.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); enter(); } e.stopPropagation(); });
@@ -3726,7 +3734,7 @@ window.__ctStart = function () {
     ['left', 'right'].forEach(s => { if (side && s !== side) return; const h = vr.hands[s], a = h && h.src && h.src.gamepad && h.src.gamepad.hapticActuators && h.src.gamepad.hapticActuators[0]; if (a && a.pulse) { try { const p = a.pulse(k, ms); if (p && p.catch) p.catch(function () {}); } catch (e) {} } });
   }
   const mainSide = () => VRS.left ? 'left' : 'right', offSide = () => VRS.left ? 'right' : 'left';
-  const vrMenuOpen = () => vr.menu || !overlay.hidden;
+  const vrMenuOpen = () => { const open = vr.menu || !overlay.hidden; if (!open) vr.page = null; return open; };
   const groundYaw = d => Math.atan2(d.z, d.x);
 
   // Reads head and hands, and turns them into the same inputs the keyboard and mouse give.
@@ -3915,8 +3923,75 @@ window.__ctStart = function () {
 
   // ---------- menu board ----------
   function vrBackToHub() { if (state === 'hub' && MAP.key === 'hub') closeHubMenu(); else enterHub(); }
+  // Load what the signed-in account saved into the running game, so switching account does not need a page reload.
+  function loadAccount() {
+    const get = k => { try { return JSON.parse(localStorage.getItem(k) || 'null') || {}; } catch (e) { return {}; } };
+    const p = get('ct-prog'), q = get('ct-settings'), bv = get('ct-binds'), num = v => typeof v === 'number' && isFinite(v) && v >= 0;
+    PROG.xp = num(p.xp) ? Math.min(1e6, Math.floor(p.xp)) : 0;
+    for (const k in PROG.ore) PROG.ore[k] = p.ore && num(p.ore[k]) ? Math.floor(p.ore[k]) : 0;
+    PROG.hat = typeof p.hat === 'string' && HATS[p.hat] && HATS[p.hat].lv <= myLevel() ? p.hat : 'none';
+    SET.color = HEX.test(q.color) ? q.color : '#6fbf45'; SET.ring = q.ring !== false; SET.name = cleanName(q.name); SET.sens = num(q.sens) ? clamp(q.sens, 0.4, 2.5) : 1;
+    if (['low', 'medium', 'high'].indexOf(q.gfx) >= 0) SET.gfx = q.gfx;
+    for (const k in BIND_DEF) BIND[k] = typeof bv[k] === 'string' && /^[A-Za-z0-9]{1,20}$/.test(bv[k]) ? bv[k] : BIND_DEF[k];
+    nameOpt.value = SET.name; lvlBanner = null; paintSettings(); paintHats();
+    if (frogs[0]) { frogs[0].c = SET.color; frogs[0].n = SET.name || 'You'; }
+    if (R3) R3.frogsRef = null;
+  }
+  const VKEYS = { a: 'abcdefghijklmnopqrstuvwxyz0123456789', A: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789', '#': '!@#$%^&*()-_=+[]{};:\'",.<>/?\\|`~' };
+  function vrPage(b) { // pages of the VR menu that cover the whole board
+    const v = vr, go = (p, t2) => { v.page = p; v.say = t2 || ''; v.typed = ''; }, field = (t2) => b(t2, 40, 196, 944, 74, () => {});
+    if (v.page === 'code') {
+      field(v.typed ? '\u2022 '.repeat(v.typed.length).trim() : 'Admin code');
+      '1234567890'.split('').forEach((k, i) => b(k, 40 + (i % 5) * 190, 290 + Math.floor(i / 5) * 100, 184, 90, () => { if (v.typed.length < 12) v.typed += k; }));
+      b('Delete', 40, 510, 226, 84, () => { v.typed = v.typed.slice(0, -1); });
+      b('Unlock', 524, 510, 460, 84, () => { if (adminVr.unlock(v.typed)) { adminVr.note(''); go('admin'); } else go('code', 'Wrong code.'); }, false, 'go');
+      b('Back', 40, 666, 464, 70, () => go(null));
+    } else if (v.page === 'admin') {
+      const A = adminVr;
+      b('Level down', 40, 196, 226, 72, () => A.level(-1)); b('Level up', 278, 196, 226, 72, () => A.level(1)); b('Max level', 516, 196, 226, 72, A.max); b('Add 100 XP', 754, 196, 230, 72, () => A.xp(100));
+      ['spear', 'sling', 'net', 'bomb', 'sap'].forEach((k, i) => b(k === 'sap' ? 'Healing sap' : WEAP[k].name, 40 + i * 190, 300, 184, 72, () => A.give(k)));
+      b('God mode: ' + (adminGod ? 'on' : 'off'), 40, 404, 464, 72, A.god, adminGod); b('Heal to full', 520, 404, 464, 72, A.heal);
+      b('Start natural disaster', 40, 492, 464, 72, A.disaster); b(A.reset.textContent, 520, 492, 464, 72, () => A.reset.click());
+      b('Back', 40, 666, 464, 70, () => go(null));
+    } else if (v.page === 'acct') {
+      const U = window.CT_ACCT.list(), me = window.CT_ACCT.active(), n = Math.max(1, Math.ceil(U.length / 9)); v.pg = (v.pg || 0) % n;
+      U.slice(v.pg * 9, v.pg * 9 + 9).forEach((u, i) => b(u.name + (u.key === me ? ' (you)' : ''), 40 + (i % 3) * 318, 220 + Math.floor(i / 3) * 96, 308, 82, () => {
+        if (u.key === me) { v.say = 'You are already logged in as ' + u.name + '.'; return; }
+        go('pass'); v.who = u; v.keys = 'a'; v.show = false;
+      }, u.key === me));
+      if (n > 1) b('More accounts', 40, 520, 464, 72, () => { v.pg++; });
+      b('Back', 40, 666, 464, 70, () => go(null));
+      b('Log out (leaves VR)', 520, 666, 464, 70, () => { if (v.sure) { window.CT_ACCT.logout(); return; } v.sure = true; v.say = 'Press Log out again to go to the login page. You will need your password to come back.'; });
+    } else if (v.page === 'pass') {
+      field(v.typed ? (v.show ? v.typed : '\u2022 '.repeat(v.typed.length).trim()) : 'Password for ' + v.who.name);
+      VKEYS[v.keys].split('').forEach((k, i) => b(k, 40 + (i % 12) * 79, 290 + Math.floor(i / 12) * 84, 73, 76, () => { if (v.typed.length < 100) v.typed += k; }));
+      b(v.keys === 'A' ? 'abc' : 'ABC', 40, 560, 150, 84, () => { v.keys = v.keys === 'A' ? 'a' : 'A'; }); b(v.keys === '#' ? 'Letters' : 'Symbols', 200, 560, 150, 84, () => { v.keys = v.keys === '#' ? 'a' : '#'; });
+      b('Delete', 360, 560, 150, 84, () => { v.typed = v.typed.slice(0, -1); });
+      b(v.busy ? 'Please wait...' : 'Log in', 524, 560, 460, 84, () => {
+        if (v.busy || !v.typed) return; v.busy = true; const who = v.who;
+        window.CT_ACCT.login(who.key, v.typed, () => !vrPlaying() && !rm && !joining).then(ok => {
+          v.busy = false; if (ok) loadAccount(); if (vr !== v || v.page !== 'pass') return;
+          if (ok) go(null); else { v.typed = ''; v.say = 'Wrong password. Try again.'; }
+        });
+      }, false, 'go');
+      b('Back', 40, 666, 226, 70, () => go('acct')); b('Space', 278, 666, 226, 70, () => { v.typed += ' '; }); b(v.show ? 'Hide password' : 'Show password', 524, 666, 460, 70, () => { v.show = !v.show; });
+    }
+  }
+  const vrPlaying = () => state === 'play' || state === 'countdown';
+  const vrPageHead = () => ({
+    code: ['Admin', vr.say || 'Enter the admin code.'],
+    admin: ['Admin panel', (adminVr && adminVr.said) || 'You are level ' + myLevel() + '. Weapons, healing and disasters work during a match. Admin is off in online rooms.'],
+    acct: ['Accounts', vr.say || 'Pick an account to log in. To bring one over from another device, log out and choose From another device.'],
+    pass: ['Log in', vr.say || 'Type the password for ' + (vr.who ? vr.who.name : '') + '.']
+  })[vr.page];
   function vrMenuItems() {
     const L = [], b = (t2, x, y, w, h, act, on, kind) => L.push({ t: t2, x, y, w, h, act, on, kind });
+    if (vr.page) { vrPage(b); return L; }
+    if (!vr.pad) {
+      const top = (p, t2) => { vr.page = p; vr.say = t2 || ''; vr.typed = ''; vr.sure = false; };
+      if (adminVr && !online) b('Admin', 812, 28, 172, 62, () => top(adminVr.open ? 'admin' : 'code'));
+      if (window.CT_ACCT && !vrPlaying() && !rm) b('Account', 628, 28, 172, 62, () => top('acct'));
+    }
     if (vr.menu) {
       b('Resume', 40, 210, 460, 84, () => { vr.menu = false; }, false, 'go');
       b('Leave match', 524, 210, 460, 84, () => { vr.menu = false; enterHub(); });
@@ -3961,12 +4036,13 @@ window.__ctStart = function () {
   }
   function vrDrawMenu() {
     const v = vr; v.buttons = vrMenuItems();
-    const title = v.menu ? (online ? 'Menu' : 'Paused') : vr.pad ? 'Play online' : ovTitle.textContent, text = v.menu ? (online ? 'The online match is still running.' : 'Take your time.') : vr.pad ? roomStatus.textContent || 'Everyone types the same code. The first one in opens the room.' : rm ? roomStatus.textContent + (VC.note ? ' ' + VC.note : '') : ovText.textContent;
+    const head = v.page && vrPageHead();
+    const title = head ? head[0] : v.menu ? (online ? 'Menu' : 'Paused') : vr.pad ? 'Play online' : ovTitle.textContent, text = head ? head[1] : v.menu ? (online ? 'The online match is still running.' : 'Take your time.') : vr.pad ? roomStatus.textContent || 'Everyone types the same code. The first one in opens the room.' : rm ? roomStatus.textContent + (VC.note ? ' ' + VC.note : '') : ovText.textContent;
     const sig = title + text + v.hover + v.buttons.map(b => b.t + b.on).join(); if (sig === v.sig) return; v.sig = sig;
     const g = v.mc.getContext('2d'); g.clearRect(0, 0, 1024, 800);
     const box = (x, y, w, h, r2, f) => { g.fillStyle = f; g.beginPath(); g.moveTo(x + r2, y); g.arcTo(x + w, y, x + w, y + h, r2); g.arcTo(x + w, y + h, x, y + h, r2); g.arcTo(x, y + h, x, y, r2); g.arcTo(x, y, x + w, y, r2); g.fill(); };
     box(0, 0, 1024, 800, 36, '#162619'); g.textBaseline = 'middle'; g.textAlign = 'left';
-    g.fillStyle = '#eaf3e2'; g.font = '700 52px Fredoka, sans-serif'; g.fillText(title, 40, 62);
+    g.fillStyle = '#eaf3e2'; g.font = '700 52px Fredoka, sans-serif'; g.fillText(title, 40, 62, 570);
     g.fillStyle = '#a3b8a6'; g.font = '500 25px Inter, sans-serif';
     let line = '', y = 112; text.split(' ').forEach(w => { if (g.measureText(line + w).width > 940) { g.fillText(line, 40, y); y += 32; line = ''; } line += w + ' '; }); g.fillText(line, 40, y);
     g.textAlign = 'center';
@@ -4195,22 +4271,38 @@ window.__ctStart = function () {
 #ctGate .msg{min-height:20px;color:#f2c14e;font-size:13px;margin:10px 0}
 #ctGate .small{font-size:12px;color:#a3b8a6;margin-top:12px}
 #ctWho{position:absolute;right:10px;top:10px;z-index:9000;display:flex;gap:10px;align-items:center;font:600 12px/1.2 Inter,system-ui,sans-serif;background:rgba(15,27,20,.9);color:#eaf3e2;border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:7px 10px}
-#ctWho[hidden]{display:none}
+#ctWho[hidden],#ctSend[hidden]{display:none}
+#ctGate .tabs{flex-wrap:wrap}
+#ctGate{overflow:auto}
+#ctGate .gc{margin:auto}
+#ctGate .saved{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 4px;max-height:140px;overflow:auto}
+#ctGate .saved button{padding:7px 12px}
+#ctGate label.chk{display:flex;gap:8px;align-items:center;font-weight:500}
+#ctGate label.chk input{width:auto}
+#ctSend{position:absolute;right:10px;top:50px;z-index:9001;width:min(340px,calc(100% - 52px));font:500 14px/1.45 Inter,system-ui,sans-serif;background:#162619;color:#eaf3e2;border:1px solid rgba(255,255,255,.25);border-radius:12px;padding:16px}
+#ctSendCode{font:700 28px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:.08em;color:#f2c14e;text-align:center;min-height:34px}
+#ctSendMsg{color:#f2c14e;min-height:20px}
+#ctSend button{font:600 14px Inter,system-ui,sans-serif;padding:8px 14px;border-radius:10px;border:1px solid rgba(255,255,255,.25);background:transparent;color:#eaf3e2;cursor:pointer}
 #ctWho button{font:600 12px inherit;font-family:inherit;color:#f2c14e;background:none;border:0;cursor:pointer;padding:0}
 </style>
 <div id="ctGate" hidden><div class="gc">
 <h1>Canopy Trials</h1><p>Make an account or log in to play. Your level, hats and colour are saved to your account.</p>
-<div class="tabs" role="tablist"><button type="button" id="ctTabIn" class="on" role="tab" aria-selected="true">Log in</button><button type="button" id="ctTabUp" role="tab" aria-selected="false">Create account</button></div>
+<div class="tabs" role="tablist"><button type="button" id="ctTabIn" class="on" role="tab" aria-selected="true">Log in</button><button type="button" id="ctTabUp" role="tab" aria-selected="false">Create account</button><button type="button" id="ctTabMv" role="tab" aria-selected="false">From another device</button></div>
+<div id="ctSaved" hidden><div class="small">Accounts on this device</div><div class="saved" id="ctSavedList"></div></div>
+<div class="small" id="ctMvHelp" hidden>On the device where your account works, log in and press <b>Other devices</b> at the top right. Leave that open, then type the code it shows here.</div>
 <form id="ctForm" autocomplete="on">
 <label for="ctUser">Username</label><input id="ctUser" name="username" autocomplete="username" maxlength="16" required>
 <label for="ctPass">Password</label><input id="ctPass" name="password" type="password" autocomplete="current-password" minlength="6" maxlength="100" required>
+<label class="chk"><input id="ctShow" type="checkbox"> Show password</label>
+<div id="ctCodeRow" hidden><label for="ctCode">Code from the other device</label><input id="ctCode" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="12"></div>
 <div class="small" id="ctHint" hidden>3 to 16 letters, numbers or underscores. Password at least 6 characters. Don't use your real name.</div>
 <div class="msg" id="ctMsg" role="status"></div>
 <button class="go" id="ctGo" type="submit">Log in</button>
 </form>
-<div class="small">Accounts are kept in this browser on this device. Playing on another device or browser means making a new account.</div>
+<div class="small">Accounts are kept in this browser on this device, and a forgotten password cannot be reset. To use an account somewhere new, choose From another device.</div>
 </div></div>
-<div id="ctWho" hidden><span id="ctWhoName"></span><button type="button" id="ctOut">Log out</button></div>
+<div id="ctWho" hidden><span id="ctWhoName"></span><button type="button" id="ctMove">Other devices</button><button type="button" id="ctOut">Log out</button></div>
+<div id="ctSend" role="dialog" aria-labelledby="ctSendT" hidden><b id="ctSendT">Use this account on another device</b><p>1. Open the game there and choose <b>From another device</b>.<br>2. Enter your username, your password and this code:</p><div id="ctSendCode"></div><p id="ctSendMsg" role="status"></p><p>This makes a copy. After that, each device saves its own progress. Keep this open until it says it's done.</p><button type="button" id="ctSendX">Close</button></div>
 <script>
 (function () {
   var KEYS = ['ct-prog', 'ct-settings', 'ct-binds'], DB = 'ct-accounts', mem = null, saver = null;
@@ -4238,10 +4330,63 @@ window.__ctStart = function () {
   function newSalt() { var a = new Uint8Array(16); if (window.crypto && crypto.getRandomValues) crypto.getRandomValues(a); else for (var i = 0; i < 16; i++) a[i] = Math.random() * 256; return hex(a.buffer); }
   var mode = 'in';
   function setMode(m) {
-    mode = m; $('ctTabIn').className = m === 'in' ? 'on' : ''; $('ctTabUp').className = m === 'up' ? 'on' : '';
-    $('ctTabIn').setAttribute('aria-selected', String(m === 'in')); $('ctTabUp').setAttribute('aria-selected', String(m === 'up'));
-    $('ctGo').textContent = m === 'in' ? 'Log in' : 'Create account'; $('ctHint').hidden = m === 'in'; $('ctMsg').textContent = '';
-    $('ctPass').autocomplete = m === 'in' ? 'current-password' : 'new-password';
+    mode = m; replaceKey = '';
+    [['ctTabIn', 'in'], ['ctTabUp', 'up'], ['ctTabMv', 'mv']].forEach(function (q) { $(q[0]).className = m === q[1] ? 'on' : ''; $(q[0]).setAttribute('aria-selected', String(m === q[1])); });
+    $('ctGo').textContent = m === 'in' ? 'Log in' : m === 'up' ? 'Create account' : 'Bring my account here'; $('ctHint').hidden = m !== 'up'; $('ctMsg').textContent = '';
+    $('ctCodeRow').hidden = $('ctMvHelp').hidden = m !== 'mv'; $('ctCode').required = m === 'mv';
+    $('ctPass').autocomplete = m === 'up' ? 'new-password' : 'current-password';
+    var U = loadDb().users, keys = Object.keys(U); $('ctSaved').hidden = m !== 'in' || !keys.length; $('ctSavedList').textContent = '';
+    keys.forEach(function (k) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = U[k].name;
+      b.onclick = function () { $('ctUser').value = U[k].name; $('ctMsg').textContent = ''; $('ctPass').focus(); }; $('ctSavedList').appendChild(b);
+    });
+  }
+  // Copying an account to another device. The code only finds the other browser: the account is sent once that
+  // browser shows it knows the password. Nothing is stored on a server.
+  var ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', sendPeer = null, sendTimer = 0, replaceKey = '', busy = false;
+  function sendStop() { clearTimeout(sendTimer); if (sendPeer) { try { sendPeer.destroy(); } catch (e) {} } sendPeer = null; }
+  function sendStart() {
+    sendStop(); snapshot(); $('ctSend').hidden = false; $('ctSendCode').textContent = ''; var say = function (t) { $('ctSendMsg').textContent = t; }; say('Getting a code...');
+    if (!window.Peer || !window.crypto || !crypto.getRandomValues) { say('This browser cannot do that. Try Chrome or Edge.'); return; }
+    var code = '', a = new Uint8Array(1); while (code.length < 8) { crypto.getRandomValues(a); if (a[0] < 248) code += ABC[a[0] % 31]; }
+    var key = loadDb().active, wrong = 0, p = sendPeer = new Peer('canopytrials-acct-' + code, window.CT_PEER_OPTS || {});
+    p.on('open', function () { if (sendPeer !== p) return; $('ctSendCode').textContent = code.slice(0, 4) + ' ' + code.slice(4); say('Waiting for the other device...'); });
+    p.on('error', function () { if (sendPeer !== p) return; sendStop(); $('ctSendCode').textContent = ''; say('Could not reach the matchmaking server. Try home Wi-Fi or a phone hotspot.'); });
+    p.on('connection', function (c) {
+      c.on('data', function (d) {
+        var u = loadDb().users[key]; if (sendPeer !== p || !u || !d || typeof d !== 'object') return;
+        if (d.t === 'hi') c.send({ t: 'salt', salt: u.salt });
+        else if (d.t === 'proof') {
+          if (d.key === key && d.hash === u.hash) { snapshot(); u = loadDb().users[key]; c.send({ t: 'acct', name: u.name, salt: u.salt, hash: u.hash, data: u.data }); return; }
+          wrong++; c.send({ t: 'no' }); if (wrong >= 5) { setTimeout(sendStop, 500); $('ctSendCode').textContent = ''; say('Too many wrong tries. Close this and open it again for a new code.'); }
+        } else if (d.t === 'done') { say('Done. Your account is on the other device.'); $('ctSendCode').textContent = ''; sendStop(); }
+      });
+    });
+    sendTimer = setTimeout(function () { sendStop(); $('ctSendCode').textContent = ''; say('That code ran out. Close this and open it again for a new one.'); }, 600000);
+  }
+  function bring(key, pw, code) { // resolves with the account, or rejects with a sentence for the player
+    return new Promise(function (ok, no) {
+      if (!window.Peer) { no('This browser cannot do that. Try Chrome, Edge or the Meta Quest browser.'); return; }
+      var p = new Peer(undefined, window.CT_PEER_OPTS || {}), over = false, found = false;
+      function end(f, v) { if (over) return; over = true; clearTimeout(tm); setTimeout(function () { try { p.destroy(); } catch (e) {} }, 700); f(v); }
+      var tm = setTimeout(function () { end(no, 'Could not connect to the other device. Keep both pages open and put both devices on the same home Wi-Fi.'); }, 20000);
+      p.on('error', function (e) { end(no, e && e.type === 'peer-unavailable' ? 'That code did not work. Check it, and keep the code open on the other device.' : 'Could not reach the matchmaking server. Try home Wi-Fi or a phone hotspot.'); });
+      p.on('open', function () {
+        var c = p.connect('canopytrials-acct-' + code, { reliable: true, serialization: 'json' }), salt = '';
+        c.on('open', function () { c.send({ t: 'hi' }); });
+        c.on('close', function () { end(no, 'The other device closed the connection. Get a new code and try again.'); });
+        c.on('data', function (d) {
+          if (!d || typeof d !== 'object') return;
+          if (d.t === 'salt' && !found && typeof d.salt === 'string') { found = true; salt = d.salt; hashPw(pw, salt).then(function (h) { c.send({ t: 'proof', key: key, hash: h }); }); }
+          else if (d.t === 'no') end(no, 'Wrong username or password for that account.');
+          else if (d.t === 'acct') {
+            var good = {}, D = d.data || {}; KEYS.forEach(function (k) { if (typeof D[k] === 'string' && D[k].length < 20000) good[k] = D[k]; });
+            if (!/^[A-Za-z0-9_]{3,16}$/.test(d.name) || d.name.toLowerCase() !== key || typeof d.hash !== 'string' || d.salt !== salt) { end(no, 'That account could not be read.'); return; }
+            c.send({ t: 'done' }); end(ok, { name: d.name, salt: salt, hash: d.hash, created: Date.now(), data: good });
+          }
+        });
+      });
+    });
   }
   function snapshot() {
     var db = loadDb(); var u = db.active && db.users[db.active]; if (!u) return;
@@ -4258,11 +4403,28 @@ window.__ctStart = function () {
     if (!saver) { saver = setInterval(snapshot, 2000); document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') snapshot(); }); window.addEventListener('pagehide', snapshot); }
     if (window.__ctStart) { var s = window.__ctStart; window.__ctStart = null; s(); }
   }
-  function showGate() { $('ctGate').hidden = false; $('ctWho').hidden = true; setTimeout(function () { try { $('ctUser').focus(); } catch (e) {} }, 50); }
+  window.CT_ACCT = {
+    list: function () { var U = loadDb().users; return Object.keys(U).map(function (k) { return { key: k, name: U[k].name }; }); },
+    active: function () { return loadDb().active; },
+    login: function (key, pw, still) { var u = loadDb().users[key]; if (!u) return Promise.resolve(false); return hashPw(pw, u.salt).then(function (h) { if (h !== u.hash || (still && !still())) return false; sendStop(); $('ctSend').hidden = true; snapshot(); begin(key); return true; }); },
+    logout: function () { $('ctOut').onclick(); }
+  };
+  $('ctMove').onclick = sendStart; $('ctSendX').onclick = function () { sendStop(); $('ctSend').hidden = true; };
+  $('ctShow').onchange = function () { $('ctPass').type = this.checked ? 'text' : 'password'; };
+  $('ctTabMv').onclick = function () { setMode('mv'); };
+  function showGate() { setMode(Object.keys(loadDb().users).length ? 'in' : 'up'); $('ctGate').hidden = false; $('ctWho').hidden = true; setTimeout(function () { try { $('ctUser').focus(); } catch (e) {} }, 50); }
   $('ctTabIn').onclick = function () { setMode('in'); }; $('ctTabUp').onclick = function () { setMode('up'); };
   $('ctForm').addEventListener('submit', function (e) {
     e.preventDefault();
     var name = $('ctUser').value.trim(), pw = $('ctPass').value, key = name.toLowerCase(), msg = $('ctMsg'), db = loadDb();
+    if (busy) return;
+    if (mode === 'mv') {
+      var code = $('ctCode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length !== 8) { msg.textContent = 'The code has 8 letters and numbers.'; return; }
+      if (db.users[key] && replaceKey !== key) { replaceKey = key; msg.textContent = 'This device already has an account called ' + db.users[key].name + '. Press the button again to replace it, including its progress.'; return; }
+      msg.textContent = 'Connecting to the other device...'; busy = true;
+      bring(key, pw, code).then(function (u) { busy = false; var d2 = loadDb(); d2.users[key] = u; saveDb(d2); begin(key); }, function (t) { busy = false; msg.textContent = t; });
+      return;
+    }
     if (mode === 'up') {
       if (!/^[A-Za-z0-9_]{3,16}$/.test(name)) { msg.textContent = 'Username must be 3 to 16 letters, numbers or underscores.'; return; }
       if (badName(name)) { msg.textContent = 'Please pick a different username.'; return; }
@@ -4274,9 +4436,9 @@ window.__ctStart = function () {
         var d2 = loadDb(); d2.users[key] = { name: name, salt: salt, hash: h, created: Date.now(), data: {} }; saveDb(d2); begin(key);
       });
     } else {
-      var u = db.users[key]; if (!u) { msg.textContent = 'No account with that username here. Try Create account.'; return; }
+      var u = db.users[key]; if (!u) { msg.textContent = 'There is no account called ' + name + ' on this device. If you made it on another device or browser, choose From another device.'; return; }
       msg.textContent = 'Please wait...';
-      hashPw(pw, u.salt).then(function (h) { if (h !== u.hash) { msg.textContent = 'Wrong username or password.'; return; } begin(key); });
+      hashPw(pw, u.salt).then(function (h) { if (h !== u.hash) { msg.textContent = 'Wrong password. Turn on Show password to check your typing.'; return; } begin(key); });
     }
   });
   $('ctOut').onclick = function () {
