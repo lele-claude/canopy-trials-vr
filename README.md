@@ -19,9 +19,12 @@ enters the same room code. In VR, join the room before pressing **Play in VR**. 
 
 ## Voice chat
 
-In a private room, press **Turn on voice chat** on the menu, before you enter VR. Your browser asks to use the microphone.
+Voice works in private rooms and in the public hub. Press **Turn on voice chat** on the menu, before you enter VR. Your browser asks to use the microphone.
 Sound goes straight from player to player and gets quieter with distance in a match. Teammates always hear each other.
 Mute yourself with **B** on a keyboard or by clicking the left stick in VR, and mute anyone else from the room's list.
+
+The public hub is open to strangers, so it shows a warning and asks you to press twice. You only hear frogs near you there.
+Nobody moderates it, and voice connects players directly, so others there could find your internet address.
 
 ## Graphics
 

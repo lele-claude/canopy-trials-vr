@@ -168,12 +168,12 @@
             <button class="ghost" id="leaveBtn" type="button" hidden>Leave room</button>
           </div>
           <p id="roomStatus" aria-live="polite"></p>
-          <div class="voice" id="voiceBox" hidden>
-            <div class="orow"><button class="ghost" id="voiceBtn" type="button">Turn on voice chat</button><button class="ghost" id="micBtn" type="button" hidden>Mute my microphone</button></div>
-            <p id="voiceStatus" aria-live="polite"></p>
-            <ul id="voiceList"></ul>
-          </div>
           <button class="btn" id="goOnlineBtn" type="button" hidden>Start online match</button>
+        </div>
+        <div class="voice" id="voiceBox" hidden>
+          <div class="orow"><button class="ghost" id="voiceBtn" type="button">Turn on voice chat</button><button class="ghost" id="micBtn" type="button" hidden>Mute my microphone</button></div>
+          <p id="voiceStatus" aria-live="polite"></p>
+          <ul id="voiceList"></ul>
         </div>
       </div>
       <div class="card" id="controlsCard" hidden>
@@ -3118,7 +3118,7 @@ window.__ctStart = function () {
     const c = normCode(e.code);
     if ((state === 'play' || state === 'countdown' || state === 'hub') && (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].indexOf(e.code) >= 0 || Object.keys(BIND).some(k => BIND[k] === c))) e.preventDefault();
     if (!e.repeat) { pressed[e.code] = true; pressed[c] = true; }
-    if (c === BIND.mic && !e.repeat && VC.on && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement ? document.activeElement.tagName : '')) micToggle();
+    if (c === BIND.mic && !e.repeat && (VC.on || vroom()) && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement ? document.activeElement.tagName : '')) micToggle();
     keys[e.code] = true; keys[c] = true;
   });
   window.addEventListener('keyup', e => { keys[e.code] = false; keys[normCode(e.code)] = false; });
@@ -3754,7 +3754,7 @@ window.__ctStart = function () {
     const now = {}, was = v.btn || {};
     [['trig', mh, 0], ['grip', mh, 1], ['a', mh, 4], ['b', mh, 5], ['sneak', oh, 1], ['mic', oh, 3], ['x', oh, 4], ['y', oh, 5]].forEach(q => { now[q[0]] = btn(q[1], q[2]); });
     const down = k => now[k] && !was[k], up = k => !now[k] && was[k]; v.btn = now;
-    if (down('mic') && VC.on) micToggle();
+    if (down('mic') && (VC.on || vroom())) micToggle();
     // turning
     const tx = val(mh, 2);
     if (VRS.turn) { if (Math.abs(tx) < 0.35) v.turnReady = true; else if (v.turnReady && Math.abs(tx) > 0.65 && !open) { v.turnReady = false; v.yaw -= Math.sign(tx) * VRS.turn * Math.PI / 180; } }
@@ -3962,6 +3962,13 @@ window.__ctStart = function () {
       if (n > 1) b('More accounts', 40, 520, 464, 72, () => { v.pg++; });
       b('Back', 40, 666, 464, 70, () => go(null));
       b('Log out (leaves VR)', 520, 666, 464, 70, () => { if (v.sure) { window.CT_ACCT.logout(); return; } v.sure = true; v.say = 'Press Log out again to go to the login page. You will need your password to come back.'; });
+    } else if (v.page === 'voice') {
+      if (!VC.on) { v.page = null; return; }
+      const ids = [...voiceIds().values()], n = Math.max(1, Math.ceil(ids.length / 9)); v.pg = (v.pg || 0) % n;
+      ids.slice(v.pg * 9, v.pg * 9 + 9).forEach((who, i) => { const off = voiceBlocked(who); b((off ? 'Unmute ' : 'Mute ') + voiceName(who), 40 + (i % 3) * 318, 220 + Math.floor(i / 3) * 96, 308, 82, () => voiceBlock(who), off); });
+      if (n > 1) b('More people', 40, 510, 464, 60, () => { v.pg++; });
+      b(voiceWord(), 40, 580, 464, 72, micToggle, VC.live && !VC.muted); b('Turn off voice chat', 520, 580, 464, 72, () => { voiceOff(); v.page = null; });
+      b('Back', 40, 666, 464, 70, () => go(null));
     } else if (v.page === 'pass') {
       field(v.typed ? (v.show ? v.typed : '\u2022 '.repeat(v.typed.length).trim()) : 'Password for ' + v.who.name);
       VKEYS[v.keys].split('').forEach((k, i) => b(k, 40 + (i % 12) * 79, 290 + Math.floor(i / 12) * 84, 73, 76, () => { if (v.typed.length < 100) v.typed += k; }));
@@ -3982,6 +3989,7 @@ window.__ctStart = function () {
     code: ['Admin', vr.say || 'Enter the admin code.'],
     admin: ['Admin panel', (adminVr && adminVr.said) || 'You are level ' + myLevel() + '. Weapons, healing and disasters work during a match. Admin is off in online rooms.'],
     acct: ['Accounts', vr.say || 'Pick an account to log in. To bring one over from another device, log out and choose From another device.'],
+    voice: ['Voice chat', VC.note || (voiceIds().size ? 'Press a name to mute that person.' : 'Nobody else here has voice on yet.')],
     pass: ['Log in', vr.say || 'Type the password for ' + (vr.who ? vr.who.name : '') + '.']
   })[vr.page];
   function vrMenuItems() {
@@ -4008,12 +4016,14 @@ window.__ctStart = function () {
       mapBtns.forEach((m, i) => b(m.querySelector('b').textContent, 40 + (i % 4) * 238, 210 + Math.floor(i / 4) * 84, 226, 72, () => m.click(), m.getAttribute('aria-checked') === 'true'));
       if (!startBtn.disabled) b(startBtn.textContent, 40, 392, 460, 84, () => startBtn.click(), false, 'go');
       b(state === 'hub' && MAP.key === 'hub' ? 'Close menu' : 'Go to the hub', 524, 392, 460, 84, vrBackToHub);
-      if (!rm) b('Play online: join a room', 40, 488, 944, 72, () => { vr.pad = true; roomStatus.textContent = ''; });
+      if (!rm) b('Play online: join a room', 40, 488, vroom() ? 460 : 944, 72, () => { vr.pad = true; roomStatus.textContent = ''; });
       else b('Leave room', 680, 488, 304, 72, leaveRoom);
       if (rm && !goOnlineBtn.hidden && !goOnlineBtn.disabled) b(goOnlineBtn.textContent, 40, 488, 304, 72, () => goOnlineBtn.click(), false, 'go');
     }
-    if (rm) b(VC.on || VC.busy ? voiceWord() : 'Turn on voice', vr.menu ? 524 : 360, vr.menu ? 400 : 488, vr.menu ? 460 : 304, vr.menu ? 70 : 72, micToggle, VC.on && !VC.muted);
-    if (rm && vr.menu && VC.on) b('Turn off voice chat', 40, 400, 460, 70, () => voiceOff());
+    if (vroom()) {
+      const t2 = VC.on ? 'Voice: ' + (!VC.live ? 'listening' : VC.muted ? 'muted' : 'on') : VC.busy ? 'Voice: starting' : voiceAsking() ? 'Yes, public voice' : rm ? 'Turn on voice' : 'Turn on hub voice', act = () => { if (VC.on) { vr.page = 'voice'; vr.pg = 0; } else voiceStart(); };
+      if (vr.menu) b(t2, 524, 400, 460, 70, act, VC.on); else b(t2, rm ? 360 : 524, 488, rm ? 304 : 460, 72, act, VC.on);
+    }
     b('Turning: ' + (VRS.turn ? VRS.turn + '°' : 'smooth'), 40, 580, 226, 70, () => { VRS.turn = VRS.turn === 30 ? 45 : (VRS.turn === 45 ? 0 : 30); saveVr(); });
     b('Comfort edges: ' + (VRS.vig ? 'on' : 'off'), 278, 580, 226, 70, () => { VRS.vig = !VRS.vig; saveVr(); });
     b('Shadows: ' + (VRS.shadows ? 'on' : 'off'), 754, 580, 230, 70, () => { VRS.shadows = !VRS.shadows; VRS.keepSh = VRS.shadows; applyGfx(); saveVr(); });
@@ -4037,7 +4047,7 @@ window.__ctStart = function () {
   function vrDrawMenu() {
     const v = vr; v.buttons = vrMenuItems();
     const head = v.page && vrPageHead();
-    const title = head ? head[0] : v.menu ? (online ? 'Menu' : 'Paused') : vr.pad ? 'Play online' : ovTitle.textContent, text = head ? head[1] : v.menu ? (online ? 'The online match is still running.' : 'Take your time.') : vr.pad ? roomStatus.textContent || 'Everyone types the same code. The first one in opens the room.' : rm ? roomStatus.textContent + (VC.note ? ' ' + VC.note : '') : ovText.textContent;
+    const title = head ? head[0] : v.menu ? (online ? 'Menu' : 'Paused') : vr.pad ? 'Play online' : ovTitle.textContent, text = head ? head[1] : v.menu ? (online ? 'The online match is still running.' : 'Take your time.') : vr.pad ? roomStatus.textContent || 'Everyone types the same code. The first one in opens the room.' : rm ? roomStatus.textContent + (VC.note ? ' ' + VC.note : '') : (vroom() && VC.note) || ovText.textContent;
     const sig = title + text + v.hover + v.buttons.map(b => b.t + b.on).join(); if (sig === v.sig) return; v.sig = sig;
     const g = v.mc.getContext('2d'); g.clearRect(0, 0, 1024, 800);
     const box = (x, y, w, h, r2, f) => { g.fillStyle = f; g.beginPath(); g.moveTo(x + r2, y); g.arcTo(x + w, y, x + w, y + h, r2); g.arcTo(x + w, y + h, x, y + h, r2); g.arcTo(x, y + h, x, y, r2); g.arcTo(x, y, x + w, y, r2); g.fill(); };
@@ -4115,22 +4125,42 @@ window.__ctStart = function () {
   }
 
   // ---------- voice chat ----------
-  // Sound goes straight from player to player. It only runs in a private room, and only after you turn it on there.
-  const VC = { on: false, busy: false, live: false, muted: false, peer: null, id: '', stream: null, mic: null, lvl: 0, calls: new Map(), block: new Set(), t: 0, sig: '', note: '' };
+  // Sound goes straight from player to player. It runs in a private room or the public hub, and only after you turn it on there.
+  const VC = { on: false, busy: false, live: false, muted: false, peer: null, id: '', stream: null, mic: null, lvl: 0, calls: new Map(), block: new Set(), room: null, pub: false, want: null, seen: null, ask: -1e9, t: 0, sig: '', note: '' };
   const vcEl = id => document.getElementById(id), voiceBtn = vcEl('voiceBtn'), micBtn = vcEl('micBtn'), VID = /^ctv[a-z0-9]{20}$/;
-  function voiceIds() { const m = new Map(); if (rm) rm.peers().forEach(p => { const v = p.presence && p.presence.vc; if (!p.isMe && typeof v === 'string' && VID.test(v)) m.set(v, p.peer); }); return m; }
+  const vroom = () => rm || (state === 'hub' ? hrm : null); // who you can talk to: your private room, else the public hub
+  const voiceAsking = () => !rm && !VC.on && !VC.busy && performance.now() - VC.ask < 12000;
+  function voiceName(id) { const q = vroom(), p = q && q.peers().find(o => o.peer === id); return cleanName(p && p.presence && p.presence.nm) || 'Frog'; }
+  // Hub ids are handed out again when the hub's host changes, so there a mute also goes by name.
+  const voiceBlocked = who => VC.block.has(who) || (VC.pub && VC.block.has('n:' + voiceName(who)));
+  function voiceBlock(who) { const n = 'n:' + voiceName(who); if (voiceBlocked(who)) { VC.block.delete(who); VC.block.delete(n); } else { VC.block.add(who); if (VC.pub) VC.block.add(n); } voicePaint(); }
+  // Turning voice on by hand. The public hub warns first and wants a second press.
+  async function voiceStart() {
+    if (VC.on || VC.busy) return; const q = vroom(), now = performance.now(); if (!q) return;
+    if (q !== rm) {
+      if (now - VC.ask < 600) return;
+      if (!voiceAsking()) { VC.ask = now; VC.note = 'This is the public hub. Strangers near you will hear you, and could find your internet address. Press again to turn voice on.'; say('Public voice: strangers can hear you'); say('and could find your internet address.'); say('Press ' + kl(BIND.mic) + ' again to turn it on.'); voicePaint(); return; }
+    }
+    VC.ask = -1e9;
+    if (vrOn && navigator.permissions) { // a headset may not be able to show the microphone question in VR
+      let p = null; try { p = await navigator.permissions.query({ name: 'microphone' }); } catch (e) {}
+      if (p && p.state === 'prompt') { VC.note = 'The browser has to ask for your microphone first. Exit VR, turn on voice there, then come back in.'; say('Exit VR to allow your microphone first.'); voicePaint(); return; }
+    }
+    voiceOn();
+  }
+  function voiceIds() { const m = new Map(), q = vroom(); if (q) q.peers().forEach(p => { const v = p.presence && p.presence.vc; if (!p.isMe && typeof v === 'string' && VID.test(v)) m.set(v, p.peer); }); return m; }
   function meter(node) { const an = actx.createAnalyser(); an.fftSize = 512; node.connect(an); return { an, buf: new Uint8Array(512) }; }
   function loud(m) { m.an.getByteTimeDomainData(m.buf); let s = 0; for (let i = 0; i < 512; i += 2) { const v = (m.buf[i] - 128) / 128; s += v * v; } return Math.sqrt(s / 256); }
   async function voiceOn(startMuted) {
-    if (!rm || VC.on || VC.busy) return;
-    const room = rm; VC.busy = true; VC.note = 'Your browser may ask to use the microphone. Choose Allow to talk.'; voicePaint(); ensureAudio();
+    const room = vroom(); if (!room || VC.on || VC.busy) return;
+    VC.room = room; VC.pub = room !== rm; VC.busy = true; VC.note = 'Your browser may ask to use the microphone. Choose Allow to talk.'; voicePaint(); ensureAudio();
     let st = null; try { st = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch (e) {}
-    if (rm !== room || !actx) { if (st) st.getTracks().forEach(q => q.stop()); VC.busy = false; VC.note = ''; voicePaint(); return; }
+    if (vroom() !== room || !actx) { if (st) st.getTracks().forEach(q => q.stop()); VC.busy = false; VC.note = ''; voicePaint(); return; }
     VC.live = !!st; VC.muted = !!st && !!startMuted; VC.stream = st || actx.createMediaStreamDestination().stream; VC.stream.getAudioTracks().forEach(q => { q.enabled = !VC.muted; }); VC.mic = st ? meter(actx.createMediaStreamSource(st)) : null;
     const A = 'abcdefghijklmnopqrstuvwxyz0123456789'; VC.id = 'ctv' + Array.from(crypto.getRandomValues(new Uint8Array(20)), b => A[b % 36]).join('');
     let peer; try { peer = new Peer(VC.id, window.CT_PEER_OPTS || {}); } catch (e) { voiceOff('Voice chat could not start.'); return; }
     VC.peer = peer;
-    peer.on('open', () => { if (VC.peer !== peer || VC.on) return; VC.on = true; VC.busy = false; VC.note = VC.live ? '' : 'No microphone, so you can listen but not talk. Allow the microphone for this page to talk.'; rm.presence({ vc: VC.id }); voiceSync(); voicePaint(); });
+    peer.on('open', () => { if (VC.peer !== peer || VC.on) return; if (vroom() !== room) { voiceOff(); return; } VC.on = true; VC.busy = false; VC.note = VC.live ? '' : 'No microphone, so you can listen but not talk. Allow the microphone for this page to talk.'; room.presence({ vc: VC.id }); voiceSync(); voicePaint(); });
     peer.on('call', call => voiceAnswer(peer, call, 12));
     peer.on('disconnected', () => setTimeout(() => { if (VC.peer === peer && !peer.destroyed) { try { peer.reconnect(); } catch (e) {} } }, 2000));
     peer.on('error', () => { if (VC.peer === peer && !VC.on) voiceOff('Voice chat could not connect. Check your internet and try again.'); });
@@ -4139,7 +4169,7 @@ window.__ctStart = function () {
     const was = VC.on; VC.calls.forEach(voiceDrop); VC.calls.clear();
     if (VC.stream) VC.stream.getTracks().forEach(q => q.stop());
     const peer = VC.peer; VC.peer = VC.stream = VC.mic = null; VC.on = VC.busy = VC.live = false; VC.lvl = 0; VC.id = ''; VC.note = note || ''; if (peer) { try { peer.destroy(); } catch (e) {} }
-    if (was && rm) rm.presence({ vc: '' }); if (!rm) VC.block.clear(); frogs.forEach(f => { f.talk = 0; }); voicePaint();
+    if (was && (VC.room === rm || VC.room === hrm)) VC.room.presence({ vc: '' }); if (VC.room !== vroom()) VC.block.forEach(k => { if (k.slice(0, 2) !== 'n:') VC.block.delete(k); }); VC.room = null; VC.want = null; VC.ask = -1e9; frogs.forEach(f => { f.talk = 0; }); voicePaint();
   }
   function voiceDrop(c) {
     if (c.dead) return; c.dead = true;
@@ -4167,43 +4197,51 @@ window.__ctStart = function () {
     ids.forEach((who, id) => { if (!VC.calls.has(id) && VC.id < id) { const call = VC.peer.call(id, VC.stream); if (call) voiceAttach(id, call); } });
   }
   function micToggle() {
-    if (!VC.on) { voiceOn(); return; } if (!VC.live) return;
+    if (!VC.on) { voiceStart(); return; } if (!VC.live) return;
     VC.muted = !VC.muted; VC.stream.getAudioTracks().forEach(q => { q.enabled = !VC.muted; }); tone(VC.muted ? 330 : 660, 0.08, 'sine', 0.05); voicePaint();
   }
   const voiceWord = () => VC.busy ? 'Voice: starting' : !VC.on ? 'Voice: off' : !VC.live ? 'Voice: listening' : 'Mic: ' + (VC.muted ? 'muted' : 'on');
   function voicePaint() {
-    vcEl('voiceBox').hidden = !rm; if (!rm) return;
-    voiceBtn.textContent = VC.on ? 'Turn off voice chat' : VC.busy ? 'Starting voice chat...' : 'Turn on voice chat'; voiceBtn.disabled = VC.busy;
+    const hub = !rm; vcEl('voiceBox').hidden = !vroom(); if (!vroom()) return;
+    voiceBtn.textContent = VC.on ? 'Turn off voice chat' : VC.busy ? 'Starting voice chat...' : voiceAsking() ? 'Yes, turn on public voice' : hub ? 'Turn on hub voice chat' : 'Turn on voice chat'; voiceBtn.disabled = VC.busy;
     micBtn.hidden = !VC.on || !VC.live; micBtn.textContent = VC.muted ? 'Unmute my microphone' : 'Mute my microphone';
-    const ids = voiceIds(), rows = []; ids.forEach((who, id) => rows.push([who, peerName(who) || 'Frog', !!(VC.calls.get(id) && VC.calls.get(id).gain), VC.block.has(who)]));
-    vcEl('voiceStatus').textContent = VC.note || (VC.on ? (rows.length ? 'In a match, voices get quieter with distance. Teammates always hear each other clearly.' : 'Voice chat is on. Nobody else here has turned it on yet.') : (rows.length ? rows.length + (rows.length === 1 ? ' friend is' : ' friends are') + ' using voice chat.' : ''));
+    const ids = voiceIds(), rows = []; ids.forEach((who, id) => rows.push([who, voiceName(who), !!(VC.calls.get(id) && VC.calls.get(id).gain), voiceBlocked(who)]));
+    const stat = VC.note || (VC.on ? (rows.length ? hub ? 'You hear frogs who are near you in the hub.' : 'In a match, voices get quieter with distance. Teammates always hear each other clearly.' : 'Voice chat is on. Nobody else here has turned it on yet.') : (rows.length ? rows.length + (hub ? rows.length === 1 ? ' frog is' : ' frogs are' : rows.length === 1 ? ' friend is' : ' friends are') + ' using voice chat.' : ''));
+    if (vcEl('voiceStatus').textContent !== stat) vcEl('voiceStatus').textContent = stat;
     const sig = JSON.stringify([VC.on, rows]); if (sig === VC.sig) return; VC.sig = sig;
     const ul = vcEl('voiceList'); ul.textContent = '';
     if (VC.on) rows.forEach(q => {
       const li = document.createElement('li'), nm = document.createElement('span'), b = document.createElement('button');
       nm.textContent = q[1] + (q[2] ? '' : ' (connecting)'); b.type = 'button'; b.className = 'ghost'; b.textContent = q[3] ? 'Unmute' : 'Mute'; b.setAttribute('aria-label', b.textContent + ' ' + q[1]);
-      b.addEventListener('click', () => { if (VC.block.has(q[0])) VC.block.delete(q[0]); else VC.block.add(q[0]); voicePaint(); }); li.append(nm, b); ul.append(li);
+      b.addEventListener('click', () => voiceBlock(q[0])); li.append(nm, b); ul.append(li);
     });
   }
   function voiceTick(dt) {
+    const here = vroom();
+    if (here !== VC.seen) { VC.seen = here; if (!VC.on && !VC.busy) VC.note = ''; voicePaint(); }
+    if (VC.on && VC.room !== here) { // hub voice follows you to a new hub host or into a private room, never the other way
+      const w = VC.pub && (rm || state === 'hub') ? { muted: VC.muted } : null; voiceOff(); VC.want = w;
+    }
+    if (VC.want) { if (!rm && state !== 'hub') VC.want = null; else if (here && !VC.busy) { const w = VC.want; VC.want = null; voiceOn(w.muted); } }
+    if (VC.ask > 0 && !voiceAsking()) { VC.ask = -1e9; if (!VC.on && !VC.busy) VC.note = ''; voicePaint(); }
+    VC.t += dt; if (VC.t > 2) { VC.t = 0; if (here) { voiceSync(); voicePaint(); } }
     if (!VC.on) return;
-    VC.t += dt; if (VC.t > 2) { VC.t = 0; voiceSync(); }
     const me = frogs[0], ids = voiceIds(), near = online && state === 'play' && me && me.alive; VC.lvl = VC.mic && !VC.muted ? Math.max(loud(VC.mic), VC.lvl - dt * 0.2) : 0;
     VC.calls.forEach((c, id) => {
       if (!c.gain) return;
-      const who = ids.get(id), f = online ? frogs.find(q => q.remote && q.peer === who) : null; let g = 1, pan = 0;
-      if (near && f) {
+      const who = ids.get(id), f = online ? frogs.find(q => q.remote && q.peer === who) : VC.pub ? hubGhostFor(who) : null; let g = VC.pub ? 0 : 1, pan = 0;
+      if ((near || VC.pub) && f) {
         const dx = f.x - me.x, dy = f.y - me.y, d = Math.hypot(dx, dy) || 1;
-        pan = clamp((-dx * Math.sin(fpYaw) + dy * Math.cos(fpYaw)) / d * Math.min(1, d / 80), -1, 1) * 0.8; g = sameTeam(me, f) ? 1 : Math.pow(clamp(1 - (d - 130) / 800, 0, 1), 1.6);
+        pan = clamp((-dx * Math.sin(fpYaw) + dy * Math.cos(fpYaw)) / d * Math.min(1, d / 80), -1, 1) * 0.8; g = sameTeam(me, f) ? 1 : Math.pow(clamp(1 - (d - 130) / (VC.pub ? 550 : 800), 0, 1), 1.6);
       }
-      if (VC.block.has(who)) g = 0;
+      if (voiceBlocked(who)) g = 0;
       c.gain.gain.setTargetAtTime(g, actx.currentTime, 0.08); c.pan.pan.setTargetAtTime(pan, actx.currentTime, 0.08);
       c.lvl = Math.max(loud(c.m), c.lvl - dt * 0.2); c.vol = g; if (f) f.talk = c.lvl > 0.02 && g > 0.02 ? 0.3 : Math.max(0, (f.talk || 0) - dt);
     });
   }
   function drawVoice() { // bottom left: a microphone that shows whether friends can hear you
     const off = !VC.on, mute = off || !VC.live || VC.muted, talking = !mute && VC.lvl > 0.02, x = 10, y = H - 92, col = off || !VC.live ? '#a3b8a6' : mute ? '#ff6b5c' : '#9be04f';
-    const word = VC.busy ? 'Voice starting' : off ? 'Voice off' : !VC.live ? 'No microphone' : VC.muted ? 'Muted' : talking ? 'Talking' : 'Mic on', tip = VC.on && VC.live ? kl(BIND.mic) + ' to ' + (VC.muted ? 'unmute' : 'mute') : off && !VC.busy ? (rm ? 'turn it on in the menu' : 'join a room to talk') : '';
+    const word = VC.busy ? 'Voice starting' : off ? 'Voice off' : !VC.live ? 'No microphone' : VC.muted ? 'Muted' : talking ? 'Talking' : 'Mic on', tip = VC.on && VC.live ? kl(BIND.mic) + ' to ' + (VC.muted ? 'unmute' : 'mute') : off && !VC.busy ? (voiceAsking() ? kl(BIND.mic) + ' again to turn on' : vroom() ? kl(BIND.mic) + ' to turn on' : state === 'hub' ? 'hub not connected yet' : 'works online') : '';
     ctx.save(); if (vrOn) { ctx.translate(x, y + 36); ctx.scale(1.6, 1.6); ctx.translate(-x, -y - 36); }
     pill(x, y, 62 + word.length * 8.6 + (tip ? tip.length * 6.4 + 12 : 0), 36);
     if (VC.on && VC.live && VC.muted) { ctx.fillStyle = 'rgba(228,87,76,.28)'; rr(x, y, 36, 36, 9); ctx.fill(); }
@@ -4225,7 +4263,7 @@ window.__ctStart = function () {
     }
     const s = new THREE.Sprite(talkMat); s.scale.set(15, 15, 1); s.position.y = 84; s.visible = false; return s;
   }
-  voiceBtn.addEventListener('click', () => { if (VC.on) voiceOff(); else voiceOn(); });
+  voiceBtn.addEventListener('click', () => { if (VC.on) voiceOff(); else voiceStart(); });
   micBtn.addEventListener('click', micToggle);
 
   // ---------- VR buttons on the page ----------
