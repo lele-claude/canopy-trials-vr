@@ -4083,11 +4083,18 @@ window.__ctStart = function () {
       c.lvl = Math.max(loud(c.m), c.lvl - dt * 0.2); c.vol = g; if (f) f.talk = c.lvl > 0.02 && g > 0.02 ? 0.3 : Math.max(0, (f.talk || 0) - dt);
     });
   }
-  function drawVoice() {
-    if (!online || (!VC.on && !VC.busy)) return;
-    const say2 = voiceWord() + (VC.on && VC.live ? '   (' + kl(BIND.mic) + ' to ' + (VC.muted ? 'unmute' : 'mute') + ')' : ''), w = Math.max(208, 46 + say2.length * 6.2), y = frogs[0] && frogs[0].team >= 0 ? 102 : 80, talking = VC.lvl > 0.02;
-    pill(10, y, w, 26); ctx.fillStyle = VC.muted ? '#e4574c' : talking ? '#9be04f' : '#a3b8a6'; ctx.beginPath(); ctx.arc(26, y + 13, talking ? 6 : 4.5, 0, TAU); ctx.fill();
-    txt(say2, 40, y + 17, 12, '#eaf3e2', 'left', 600);
+  function drawVoice() { // bottom left: a microphone that shows whether friends can hear you
+    if (!rm) return;
+    const off = !VC.on, mute = off || !VC.live || VC.muted, talking = !mute && VC.lvl > 0.02, x = 10, y = H - 92, col = off || !VC.live ? '#a3b8a6' : mute ? '#ff6b5c' : '#9be04f';
+    const word = VC.busy ? 'Voice starting' : off ? 'Voice off' : !VC.live ? 'No microphone' : VC.muted ? 'Muted' : talking ? 'Talking' : 'Mic on', tip = VC.on && VC.live ? kl(BIND.mic) + ' to ' + (VC.muted ? 'unmute' : 'mute') : '';
+    pill(x, y, 62 + word.length * 8.6 + (tip ? tip.length * 6.4 + 12 : 0), 36);
+    if (VC.on && VC.live && VC.muted) { ctx.fillStyle = 'rgba(228,87,76,.28)'; rr(x, y, 36, 36, 9); ctx.fill(); }
+    ctx.save(); ctx.translate(x + 19, y + 18); ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = 2; ctx.lineCap = 'round';
+    if (talking) { ctx.globalAlpha = 0.35; ctx.beginPath(); ctx.arc(0, 0, 13 + Math.min(4, VC.lvl * 20), 0, TAU); ctx.fill(); ctx.globalAlpha = 1; }
+    rr(-3.5, -11, 7, 13, 3.5); ctx.fill(); ctx.beginPath(); ctx.arc(0, -1.5, 7, 0, Math.PI); ctx.moveTo(0, 5.5); ctx.lineTo(0, 10); ctx.moveTo(-4, 10); ctx.lineTo(4, 10); ctx.stroke();
+    if (mute) { ctx.strokeStyle = '#0b140e'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-9, -10); ctx.lineTo(9, 10); ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(-9, -10); ctx.lineTo(9, 10); ctx.stroke(); }
+    ctx.restore();
+    txt(word, x + 42, y + 23, 15, col, 'left', 700); if (tip) txt(tip, x + 54 + word.length * 8.6, y + 23, 12, '#eaf3e2', 'left', 500);
   }
   let talkMat = null;
   function talkSprite() {
