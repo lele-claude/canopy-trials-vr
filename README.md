@@ -16,3 +16,14 @@ Open the game's web address in the headset's browser and press **Play in VR**. V
 
 PC and VR players can share a match, up to 8 people. Everyone opens the same web address, goes online from the menu and
 enters the same room code. In VR, join the room before pressing **Play in VR**. The first player in the room starts the match.
+
+## Voice chat
+
+In a private room, press **Turn on voice chat** on the menu, before you enter VR. Your browser asks to use the microphone.
+Sound goes straight from player to player and gets quieter with distance in a match. Teammates always hear each other.
+Mute yourself with **B** on a keyboard or by clicking the left stick in VR, and mute anyone else from the room's list.
+
+## Graphics
+
+**Settings > Graphics** has High, Medium and Low. The game steps down by itself if it runs slowly. In VR, turn shadows on or
+off from the headset menu.
