@@ -786,6 +786,7 @@ window.__ctStart = function () {
     else { f.item = null; f.ammo = 0; }
     const md = type === 'bomb' ? clamp(td || 240, 110, w.range) : w.range;
     const sp = { type, x: f.x + Math.cos(ang) * 16, y: f.y + Math.sin(ang) * 16, ang, owner: f, dist: 0, maxD: md, sid: online ? (myPeer + '.' + (sidN++)) : '' };
+    sp.off = standOn(f); sp.h0 = upOf(f);
     spears.push(sp);
     if (online && f.isP) net('throw', { sid: sp.sid, t: type, x: r1(sp.x), y: r1(sp.y), a: Math.round(ang * 1000) / 1000, md: Math.round(md) });
     tone(type === 'sling' ? 520 : 320, 0.14, type === 'sling' ? 'square' : 'sawtooth', 0.05, 160);
@@ -829,7 +830,7 @@ window.__ctStart = function () {
         const ds = step / n;
         s.x += Math.cos(s.ang) * ds; s.y += Math.sin(s.ang) * ds; s.dist += ds;
         if (s.type === 'bomb') { if (s.dist >= s.maxD) { armBomb(s); done = true; } continue; }
-        if (OBST.some(o => o !== perch() && dist(s.x, s.y, o.x, o.y) < o.r)) { landProj(s); done = true; break; }
+        if (OBST.some(o => o !== s.off && !stoodOn(o) && dist(s.x, s.y, o.x, o.y) < o.r)) { landProj(s); done = true; break; }
         for (const f of frogs) {
           if (!f.alive || f === s.owner || f.inv > 0 || sameTeam(f, s.owner)) continue;
           if (online && !f.isP) continue;
@@ -856,8 +857,9 @@ window.__ctStart = function () {
 
   // ---------- intents ----------
   // Up on a rock you are not behind it: rivals can still see you and spears still reach you.
-  function perch() { return vrOn && vr.body ? vr.body.on : null; }
-  function blocked(x1, y1, x2, y2) { return OBST.some(o => o !== perch() && segDist(o.x, o.y, x1, y1, x2, y2) < o.r); }
+  function standOn(f) { return f.isP ? (vrOn && vr.body ? vr.body.on : null) : f.on || null; }
+  function stoodOn(o) { return frogs.some(f => f.alive && standOn(f) === o); }
+  function blocked(x1, y1, x2, y2) { return OBST.some(o => !stoodOn(o) && segDist(o.x, o.y, x1, y1, x2, y2) < o.r); }
   function sense(f) {
     let best = null;
     frogs.forEach(e => {
@@ -1305,7 +1307,7 @@ window.__ctStart = function () {
           using: 0, inv: 0, cd: 0, noise: 0, burst: 0, moving: false, zt: 0, wx: CX, wy: CY, wt: 0, tangle: 0, slow: 0, stings: 0, rush: false, openT: 1, react: 0.3, place: 0, tx: x, ty: y, ta: 0 };
         frogs.push(g); changed = true;
       } else if (g.n !== nm || g.c !== c || g.hat !== hat) { g.n = nm; g.c = c; g.hat = hat; changed = true; }
-      g.tx = x; g.ty = y; g.ta = typeof pr.a === 'number' && isFinite(pr.a) ? pr.a : g.ta;
+      g.tz = pr.z; g.tx = x; g.ty = y; g.ta = typeof pr.a === 'number' && isFinite(pr.a) ? pr.a : g.ta;
     });
     for (let i = frogs.length - 1; i > 0; i--) if (frogs[i].ghost && !keep.has(frogs[i].peer)) { frogs.splice(i, 1); changed = true; }
     if (changed && R3) R3.frogsRef = null;
@@ -1313,22 +1315,22 @@ window.__ctStart = function () {
   function hubSendPresence(force) {
     if (!hrm || state !== 'hub') return;
     const me = frogs[0]; if (!me) return;
-    const sig = [Math.round(me.x), Math.round(me.y), Math.round(me.ang * 20), SET.color, SET.name, PROG.hat].join('|');
+    const sig = [Math.round(me.x), Math.round(me.y), Math.round(me.ang * 20), sendUp(), SET.color, SET.name, PROG.hat].join('|');
     if (!force && sig === hubLastSent) return;
     hubLastSent = sig;
-    try { hrm.presence({ x: Math.round(me.x), y: Math.round(me.y), a: Math.round(me.ang * 100) / 100, c: SET.color, nm: SET.name || 'Frog', hat: PROG.hat }).catch(function () {}); } catch (e) {}
+    try { hrm.presence({ x: Math.round(me.x), y: Math.round(me.y), a: Math.round(me.ang * 100) / 100, z: sendUp(), c: SET.color, nm: SET.name || 'Frog', hat: PROG.hat }).catch(function () {}); } catch (e) {}
   }
   function hubGhostsTick(dt) {
     frogs.forEach(g => {
       if (!g.ghost) return;
       const dx = g.tx - g.x, dy = g.ty - g.y, dd = Math.hypot(dx, dy), k = Math.min(1, dt * 7);
       if (dd > 400) { g.x = g.tx; g.y = g.ty; } else { g.x += dx * k; g.y += dy * k; }
-      const mv = Math.hypot(dx * k, dy * k);
+      const mv = Math.hypot(dx * k, dy * k); heardUp(g, g.tz, dt);
       g.moving = dd > 3; g.phase += mv / 14; g.vx = dx * k / Math.max(dt, 0.001); g.vy = dy * k / Math.max(dt, 0.001);
       let da = g.ta - g.ang; da = Math.atan2(Math.sin(da), Math.cos(da)); g.ang += da * Math.min(1, dt * 8);
     });
     hubSendT -= dt;
-    if (hubSendT <= 0) { hubSendT = 0.28; hubSendPresence(false); }
+    if (hubSendT <= 0) { hubSendT = sendUp() > 3 ? 0.08 : 0.28; hubSendPresence(false); }
     if (!hrm && !hubConnecting) { hubRetryT -= dt; if (hubRetryT <= 0) { hubRetryT = 20; hubConnect(); } }
   }
   function enterHub() {
@@ -2487,14 +2489,17 @@ window.__ctStart = function () {
   }
   function updateFrog3(f, f3, perched, dt) {
     if (f.h === undefined) f.h = 14;
-    f.h += ((perched ? 14 : 0) - f.h) * Math.min(1, dt * 10);
+    const flying = !f.isP && f.up >= 0; // a VR player using their arms: draw them as high as they really are
+    if (flying) f.h = f.up; else f.h += ((perched ? 14 : 0) - f.h) * Math.min(1, dt * 10);
+    const under = flying ? floorAt(f.x, f.y, f.h + 8) : 0, air = flying && f.h - under > 5;
+    const wall = air && OBST.some(o => dist(f.x, f.y, o.x, o.y) < o.r + 32 && obTop(o) > f.h);
     const me0 = frogs[0];
-    const hid = !f.isP && f.alive && me0 && me0.alive && bushAt(f.x, f.y) && dist(me0.x, me0.y, f.x, f.y) > 50 && !sameTeam(me0, f);
+    const hid = !f.isP && f.alive && me0 && me0.alive && !(flying && f.h > 45) && bushAt(f.x, f.y) && dist(me0.x, me0.y, f.x, f.y) > 50 && !sameTeam(me0, f);
     f3.root.visible = f.alive && !hid && !(f.isP && fpNow); f3.gnd.visible = f.alive && !hid; f3.shadow.visible = !(f.isP && fpNow);
     if (!f.alive) return;
     f3.root.position.set(f.x, f.h, f.y);
     f3.grp.rotation.y = -f.ang;
-    f3.gnd.position.set(f.x, 0, f.y);
+    f3.gnd.position.set(f.x, under, f.y);
     const bob = f.moving ? Math.abs(Math.sin(f.phase)) * 2 : 0;
     f3.torso.position.y = bob;
     const sw = Math.sin(f.phase) * 9;
@@ -2503,7 +2508,9 @@ window.__ctStart = function () {
       const swing = sd < 0 ? sw : -sw;
       let hx = 9 + swing, hy = 5 + Math.max(0, swing) * 0.5;
       if (i === 1 && f.item) { hx = 14; hy = 17; }
-      const hz = sd * 21;
+      let hz = sd * 21;
+      if (wall) { hx = 17; hy = 34 + sd * 11 * Math.sin(f.h / 9); hz = sd * 11; } // hand over hand up the trunk
+      else if (air) { hx = -4; hy = 12; hz = sd * 27; }
       limb(f3.arms[i], 0, 26 + bob, sd * 11, hx, hy + 2, hz);
       f3.hands[i].position.set(hx, hy, hz);
       const hurt = f.arm[i];
@@ -2826,7 +2833,7 @@ window.__ctStart = function () {
       let m = r.spearMeshes.get(sp);
       if (!m) { m = projMesh(sp.type); if (vrOn) m = bake(m); r.groups.spears.add(m); r.spearMeshes.set(sp, m); }
       seen.add(sp);
-      m.position.set(sp.x, 22 + (sp.type === 'bomb' ? Math.sin(Math.PI * clamp(sp.dist / sp.maxD, 0, 1)) * 45 : 0), sp.y);
+      m.position.set(sp.x, 22 + (sp.h0 || 0) * clamp(1 - sp.dist / sp.maxD, 0, 1) + (sp.type === 'bomb' ? Math.sin(Math.PI * clamp(sp.dist / sp.maxD, 0, 1)) * 45 : 0), sp.y);
       m.rotation.y = -sp.ang;
     });
     r.spearMeshes.forEach((m, sp) => { if (!seen.has(sp)) { r.groups.spears.remove(m); r.spearMeshes.delete(sp); } });
@@ -3049,7 +3056,7 @@ window.__ctStart = function () {
     if (m.isMe || !online || (state !== 'play' && state !== 'countdown')) return;
     const d = m.data || {}, owner = frogs.find(f => f.remote && f.peer === m.peer);
     if (!owner || !isWeap(d.t) || !isFinite(d.x) || !isFinite(d.y) || !isFinite(d.a)) return;
-    spears.push({ type: d.t, x: d.x, y: d.y, ang: d.a, owner, dist: 0, maxD: clamp(num(d.md, WEAP[d.t].range), 50, WEAP[d.t].range), sid: typeof d.sid === 'string' ? d.sid.slice(0, 40) : '' });
+    spears.push({ off: standOn(owner), h0: upOf(owner), type: d.t, x: d.x, y: d.y, ang: d.a, owner, dist: 0, maxD: clamp(num(d.md, WEAP[d.t].range), 50, WEAP[d.t].range), sid: typeof d.sid === 'string' ? d.sid.slice(0, 40) : '' });
     owner.burst = 0.3;
   }
   function onHit(m) {
@@ -3089,7 +3096,7 @@ window.__ctStart = function () {
       f.ang = num(q.a, f.ang); f.vx = num(q.vx, 0); f.vy = num(q.vy, 0);
       f.moving = !!q.mv; f.noise = num(q.n, 0); f.using = q.us ? 1 : 0;
       f.item = isWeap(q.it) || q.it === 'sap' ? q.it : null; f.ammo = num(q.am, 0);
-      f.phase += Math.hypot(f.vx, f.vy) * dt / 14;
+      f.phase += Math.hypot(f.vx, f.vy) * dt / 14; heardUp(f, q.z, dt);
       const hp = clamp(num(q.h, 100), 0, 100);
       if (hp < f.hp - 4 && f.alive) { f.inv = 0.5; if (hp > 0) say(f.n + ' took ' + Math.round(f.hp - hp)); }
       setHp(f, hp);
@@ -3104,7 +3111,7 @@ window.__ctStart = function () {
       rm.presence({
         x: r1(me.x), y: r1(me.y), a: Math.round(me.ang * 100) / 100, vx: Math.round(me.vx), vy: Math.round(me.vy),
         h: Math.round(me.hp), al: me.alive ? 1 : 0, it: me.item || '', am: me.ammo || 0, us: me.using > 0 ? 1 : 0, mv: me.moving ? 1 : 0,
-        n: Math.round(me.noise), a0: me.arm[0] ? 1 : 0, a1: me.arm[1] ? 1 : 0
+        n: Math.round(me.noise), z: sendUp(), a0: me.arm[0] ? 1 : 0, a1: me.arm[1] ? 1 : 0
       }).catch(function () {});
     }
   }
@@ -3651,6 +3658,16 @@ window.__ctStart = function () {
       if (h.at && h.off) { const w = at.clone().add(h.off), gap = h.at.clone().sub(w); if (gap.length() > 3) h.at.addScaledVector(gap, -0.6); }
     });
     b.want = { x: at.x, y: at.z };
+  }
+  // Height above the ground, shared online so other players see climbs and jumps. -1 means "not using arms".
+  function sendUp() { return vrOn && vr.body && state !== 'countdown' ? Math.max(0, Math.round(vr.body.eye - ARM.rest)) : -1; }
+  const upOf = f => Math.max(0, (f.isP ? sendUp() : f.up) || 0);
+  function heardUp(f, z, dt) {
+    z = typeof z === 'number' && isFinite(z) ? clamp(z, -1, 400) : -1;
+    if (z < 0) { f.up = -1; f.on = null; return; }
+    if (!(f.up >= 0)) f.up = Math.max(0, f.h || 0);
+    f.up += (z - f.up) * Math.min(1, dt * 14);
+    f.on = OBST.find(o => dist(f.x, f.y, o.x, o.y) < o.r + 14 && f.up >= obTop(o) - 18) || null;
   }
   const bodyGap = o => obRad(o, vr.body.eye - 12) + 13; // how close the body gets to a trunk at its own height
   function vrStepped(f) { // after the game has applied walls and other frogs
