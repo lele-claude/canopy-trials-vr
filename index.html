@@ -4084,9 +4084,9 @@ window.__ctStart = function () {
     });
   }
   function drawVoice() { // bottom left: a microphone that shows whether friends can hear you
-    if (!rm) return;
     const off = !VC.on, mute = off || !VC.live || VC.muted, talking = !mute && VC.lvl > 0.02, x = 10, y = H - 92, col = off || !VC.live ? '#a3b8a6' : mute ? '#ff6b5c' : '#9be04f';
-    const word = VC.busy ? 'Voice starting' : off ? 'Voice off' : !VC.live ? 'No microphone' : VC.muted ? 'Muted' : talking ? 'Talking' : 'Mic on', tip = VC.on && VC.live ? kl(BIND.mic) + ' to ' + (VC.muted ? 'unmute' : 'mute') : '';
+    const word = VC.busy ? 'Voice starting' : off ? 'Voice off' : !VC.live ? 'No microphone' : VC.muted ? 'Muted' : talking ? 'Talking' : 'Mic on', tip = VC.on && VC.live ? kl(BIND.mic) + ' to ' + (VC.muted ? 'unmute' : 'mute') : off && !VC.busy ? (rm ? 'turn it on in the menu' : 'join a room to talk') : '';
+    ctx.save(); if (vrOn) { ctx.translate(x, y + 36); ctx.scale(1.6, 1.6); ctx.translate(-x, -y - 36); }
     pill(x, y, 62 + word.length * 8.6 + (tip ? tip.length * 6.4 + 12 : 0), 36);
     if (VC.on && VC.live && VC.muted) { ctx.fillStyle = 'rgba(228,87,76,.28)'; rr(x, y, 36, 36, 9); ctx.fill(); }
     ctx.save(); ctx.translate(x + 19, y + 18); ctx.strokeStyle = ctx.fillStyle = col; ctx.lineWidth = 2; ctx.lineCap = 'round';
@@ -4095,6 +4095,7 @@ window.__ctStart = function () {
     if (mute) { ctx.strokeStyle = '#0b140e'; ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-9, -10); ctx.lineTo(9, 10); ctx.stroke(); ctx.strokeStyle = col; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(-9, -10); ctx.lineTo(9, 10); ctx.stroke(); }
     ctx.restore();
     txt(word, x + 42, y + 23, 15, col, 'left', 700); if (tip) txt(tip, x + 54 + word.length * 8.6, y + 23, 12, '#eaf3e2', 'left', 500);
+    ctx.restore();
   }
   let talkMat = null;
   function talkSprite() {
@@ -4151,7 +4152,7 @@ window.__ctStart = function () {
 #ctGate input:focus-visible,#ctGate button:focus-visible{outline:3px solid #f2c14e;outline-offset:2px}
 #ctGate .msg{min-height:20px;color:#f2c14e;font-size:13px;margin:10px 0}
 #ctGate .small{font-size:12px;color:#a3b8a6;margin-top:12px}
-#ctWho{position:fixed;left:10px;bottom:10px;z-index:9000;display:flex;gap:10px;align-items:center;font:600 12px/1.2 Inter,system-ui,sans-serif;background:rgba(15,27,20,.9);color:#eaf3e2;border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:7px 10px}
+#ctWho{position:absolute;right:10px;top:10px;z-index:9000;display:flex;gap:10px;align-items:center;font:600 12px/1.2 Inter,system-ui,sans-serif;background:rgba(15,27,20,.9);color:#eaf3e2;border:1px solid rgba(255,255,255,.18);border-radius:10px;padding:7px 10px}
 #ctWho[hidden]{display:none}
 #ctWho button{font:600 12px inherit;font-family:inherit;color:#f2c14e;background:none;border:0;cursor:pointer;padding:0}
 </style>
